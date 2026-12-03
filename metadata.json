@@ -1,0 +1,6 @@
+{
+  "name": "FF Panel",
+  "description": "Esports gaming utility dashboard with floating overlay, visual HUD demos, gaming profiles, Streamer Mode, and Shizuku diagnostics by RX Hackers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">FF Panel</string>
+    <string name="overlay_service_channel_name">FF Panel Overlay</string>
+    <string name="overlay_service_channel_desc">Keeps the FF Panel floating interface active over other apps</string>
+    <string name="overlay_notification_title">FF Panel Active</string>
+    <string name="overlay_notification_text">Floating overlay is running. Tap to open dashboard.</string>
+</resources>
