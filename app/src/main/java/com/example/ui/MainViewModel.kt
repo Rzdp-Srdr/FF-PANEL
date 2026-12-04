@@ -6,6 +6,7 @@ import android.content.Intent
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.FreeFireEdition
 import com.example.data.PanelSettingsState
 import com.example.di.PanelAppGraph
 import com.example.security.AuthValidationResult
@@ -26,6 +27,12 @@ sealed interface Screen2Phase {
     data object Initializing : Screen2Phase
     data object NameSetup : Screen2Phase
     data object Dashboard : Screen2Phase
+}
+
+sealed interface GameLaunchOutcome {
+    data class Launched(val message: String) : GameLaunchOutcome
+    data class Error(val message: String) : GameLaunchOutcome
+    data object NeedsOverlayPermission : GameLaunchOutcome
 }
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -63,6 +70,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
     val hasOverlayPermission: StateFlow<Boolean> = _hasOverlayPermission.asStateFlow()
 
+    private val _hasUsageAccess = MutableStateFlow(
+        AppLauncherHelper.hasUsageAccessPermission(application)
+    )
+    val hasUsageAccess: StateFlow<Boolean> = _hasUsageAccess.asStateFlow()
+
     private val _permissionFeedback = MutableStateFlow<String?>(null)
     val permissionFeedback: StateFlow<String?> = _permissionFeedback.asStateFlow()
 
@@ -73,7 +85,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val initMessages: List<String> = listOf(
         "Checking overlay permission...",
-        "Checking Shizuku status...",
+        "Checking Shizuku connection...",
         "Preparing interface...",
         "Welcome to FF Panel..."
     )
@@ -199,9 +211,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshPermissions(context: Context) {
-        val granted = AppLauncherHelper.hasOverlayPermission(context)
-        _hasOverlayPermission.value = granted
-        if (_screen2Phase.value is Screen2Phase.PermissionCheck && granted) {
+        val overlayGranted = AppLauncherHelper.hasOverlayPermission(context)
+        _hasOverlayPermission.value = overlayGranted
+        _hasUsageAccess.value = AppLauncherHelper.hasUsageAccessPermission(context)
+        if (_screen2Phase.value is Screen2Phase.PermissionCheck && overlayGranted) {
             _permissionFeedback.value = null
             beginInitialization()
         }
@@ -213,6 +226,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         val granted = AppLauncherHelper.hasOverlayPermission(context)
         _hasOverlayPermission.value = granted
+        _hasUsageAccess.value = AppLauncherHelper.hasUsageAccessPermission(context)
         if (granted) {
             _permissionFeedback.value = null
             beginInitialization()
@@ -231,7 +245,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _initStepIndex.value = 0
 
         initJob = viewModelScope.launch {
-            val stepDelay = if (settingsState.value.animationsEnabled) 520L else 180L
+            val stepDelay = if (settingsState.value.animationsEnabled) 420L else 150L
             for (index in initMessages.indices) {
                 _initStepIndex.value = index
                 if (index == 1) {
@@ -249,13 +263,81 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun launchSelectedGameAndArmPanel(
+        context: Context,
+        edition: FreeFireEdition,
+        rememberChoice: Boolean
+    ): GameLaunchOutcome {
+        viewModelScope.launch {
+            repository.updateGameSelection {
+                it.copy(
+                    rememberMyChoice = rememberChoice,
+                    selectedEdition = edition
+                )
+            }
+        }
+
+        if (!AppLauncherHelper.hasOverlayPermission(context)) {
+            _hasOverlayPermission.value = false
+            return GameLaunchOutcome.NeedsOverlayPermission
+        }
+
+        val resolvedPackage = AppLauncherHelper.resolveEditionPackage(context, edition)
+            ?: return GameLaunchOutcome.Error("${edition.displayName} is not installed on this device.")
+
+        val usageGranted = AppLauncherHelper.hasUsageAccessPermission(context)
+        _hasUsageAccess.value = usageGranted
+
+        val armIntent = Intent(context, OverlayService::class.java).apply {
+            action = OverlayService.ACTION_ARM_GAME_SESSION
+            putExtra(OverlayService.EXTRA_EDITION_NAME, edition.name)
+            putExtra(OverlayService.EXTRA_TARGET_PACKAGE, resolvedPackage)
+        }
+        ContextCompat.startForegroundService(context, armIntent)
+
+        val launchResult = AppLauncherHelper.launchInstalledPackage(
+            context = context,
+            packageName = resolvedPackage,
+            displayName = edition.displayName
+        )
+
+        return launchResult.fold(
+            onSuccess = {
+                val note = if (usageGranted) {
+                    "Launching ${edition.displayName}. Panel auto-shows inside game."
+                } else {
+                    "Launching ${edition.displayName}. Enable Usage Access for auto-hide outside game."
+                }
+                GameLaunchOutcome.Launched(note)
+            },
+            onFailure = { err ->
+                GameLaunchOutcome.Error(err.message ?: "Unable to launch ${edition.displayName}.")
+            }
+        )
+    }
+
+    fun clearRememberedGameChoice() {
+        viewModelScope.launch {
+            repository.updateGameSelection {
+                it.copy(rememberMyChoice = false)
+            }
+        }
+    }
+
     fun startOverlay(context: Context): Boolean {
         if (!AppLauncherHelper.hasOverlayPermission(context)) {
             _hasOverlayPermission.value = false
             return false
         }
+        val edition = settingsState.value.gameSelection.selectedEdition
         val intent = Intent(context, OverlayService::class.java).apply {
             action = OverlayService.ACTION_START
+            if (edition != null) {
+                putExtra(OverlayService.EXTRA_EDITION_NAME, edition.name)
+                AppLauncherHelper.resolveEditionPackage(context, edition)?.let { pkg ->
+                    putExtra(OverlayService.EXTRA_TARGET_PACKAGE, pkg)
+                }
+            }
         }
         ContextCompat.startForegroundService(context, intent)
         return true

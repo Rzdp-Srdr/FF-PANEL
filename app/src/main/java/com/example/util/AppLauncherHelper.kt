@@ -26,6 +26,17 @@ object AppLauncherHelper {
         return Settings.canDrawOverlays(context)
     }
 
+    fun hasUsageAccessPermission(context: Context): Boolean {
+        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? android.app.AppOpsManager
+            ?: return false
+        val mode = appOps.unsafeCheckOpNoThrow(
+            android.app.AppOpsManager.OPSTR_GET_USAGE_STATS,
+            android.os.Process.myUid(),
+            context.packageName
+        )
+        return mode == android.app.AppOpsManager.MODE_ALLOWED
+    }
+
     fun openOverlayPermissionSettings(context: Context): Boolean {
         val intent = Intent(
             Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
@@ -33,6 +44,24 @@ object AppLauncherHelper {
         ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return runCatching {
             context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun openUsageAccessSettings(context: Context): Boolean {
+        val packageIntent = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
+            data = Uri.parse("package:${context.packageName}")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val startedSpecific = runCatching {
+            context.startActivity(packageIntent)
+            true
+        }.getOrDefault(false)
+        if (startedSpecific) return true
+        val fallbackIntent = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching {
+            context.startActivity(fallbackIntent)
             true
         }.getOrDefault(false)
     }
@@ -55,6 +84,11 @@ object AppLauncherHelper {
             context.startActivity(intent)
             true
         }.getOrDefault(false)
+    }
+
+    fun resolveEditionPackage(context: Context, edition: com.example.data.FreeFireEdition): String? {
+        return listOfNotNull(edition.primaryPackage, edition.alternatePackage)
+            .firstOrNull { isPackageInstalled(context, it) }
     }
 
     fun resolveInstalledPackage(context: Context, vararg candidates: String): String? {

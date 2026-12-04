@@ -32,7 +32,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Animation
 import androidx.compose.material.icons.outlined.BatterySaver
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Security
@@ -47,8 +46,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -105,6 +102,7 @@ fun Screen4Settings(
     var showResetDialog by remember { mutableStateOf(false) }
     var showChangePasscodeDialog by remember { mutableStateOf(false) }
     var overlayGranted by remember { mutableStateOf(AppLauncherHelper.hasOverlayPermission(context)) }
+    var usageGranted by remember { mutableStateOf(AppLauncherHelper.hasUsageAccessPermission(context)) }
     var notificationsGranted by remember {
         mutableStateOf(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -128,6 +126,7 @@ fun Screen4Settings(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 overlayGranted = AppLauncherHelper.hasOverlayPermission(context)
+                usageGranted = AppLauncherHelper.hasUsageAccessPermission(context)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     notificationsGranted = ContextCompat.checkSelfPermission(
                         context,
@@ -268,49 +267,7 @@ fun Screen4Settings(
                         }
                     }
 
-                    // Overlay Transparency & Size
-                    PanelSurfaceCard {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Outlined.Layers, contentDescription = null, tint = panelColors.primaryAccent)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("OVERLAY APPEARANCE", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                        }
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        Text(
-                            text = "Overlay Transparency: ${(settingsState.overlayAppearance.alpha * 100).toInt()}%",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = TextPrimary
-                        )
-                        Slider(
-                            value = settingsState.overlayAppearance.alpha,
-                            onValueChange = { viewModel.updateOverlayAppearance(alpha = it) },
-                            valueRange = 0.35f..1.0f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = panelColors.primaryAccent,
-                                activeTrackColor = panelColors.primaryAccent
-                            )
-                        )
-
-                        Spacer(modifier = Modifier.height(6.dp))
-
-                        Text(
-                            text = "Overlay Size Scale: ${String.format("%.2fx", settingsState.overlayAppearance.scale)}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = TextPrimary
-                        )
-                        Slider(
-                            value = settingsState.overlayAppearance.scale,
-                            onValueChange = { viewModel.updateOverlayAppearance(scale = it) },
-                            valueRange = 0.80f..1.25f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = panelColors.primaryAccent,
-                                activeTrackColor = panelColors.primaryAccent
-                            )
-                        )
-                    }
-
-                    // Animation & Battery-Friendly Operation
+                    // Performance & Motion
                     PanelSurfaceCard {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Outlined.Animation, contentDescription = null, tint = panelColors.primaryAccent)
@@ -400,6 +357,13 @@ fun Screen4Settings(
                             granted = overlayGranted,
                             actionLabel = if (overlayGranted) "MANAGE" else "GRANT",
                             onClick = { AppLauncherHelper.openOverlayPermissionSettings(context) }
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        PermissionStatusRow(
+                            name = "Usage Access (Game Lifecycle)",
+                            granted = usageGranted,
+                            actionLabel = if (usageGranted) "MANAGE" else "GRANT",
+                            onClick = { AppLauncherHelper.openUsageAccessSettings(context) }
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         PermissionStatusRow(

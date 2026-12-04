@@ -16,7 +16,7 @@ import kotlinx.coroutines.launch
 import rikka.shizuku.Shizuku
 
 data class ShizukuStatus(
-    val isServiceOnline: Boolean = false,
+    val isBinderConnected: Boolean = false,
     val isPermissionGranted: Boolean = false,
     val shouldShowRationale: Boolean = false,
     val apiVersion: Int? = null,
@@ -26,9 +26,16 @@ data class ShizukuStatus(
     val lastCheckedMillis: Long = System.currentTimeMillis(),
     val statusMessage: String = "Checking Shizuku binder..."
 ) {
+    /**
+     * ONLINE strictly requires an active binder connection, a responsive Shizuku service,
+     * and granted Shizuku permission. Authorization alone without an active binder stays OFFLINE.
+     */
+    val isServiceOnline: Boolean
+        get() = isBinderConnected && isPermissionGranted && !isPreV11 && apiVersion != null
+
     val privilegeMode: String
         get() = when {
-            !isServiceOnline -> "Offline"
+            !isBinderConnected -> "Offline"
             uid == 0 -> "Root (UID 0)"
             uid == 2000 -> "ADB Shell (UID 2000)"
             uid != null -> "Privileged (UID $uid)"
@@ -37,9 +44,10 @@ data class ShizukuStatus(
 
     val authorizationLabel: String
         get() = when {
-            !isServiceOnline -> "Unavailable (Service Offline)"
-            isPermissionGranted -> "Authorized"
-            else -> "Not Authorized"
+            !isBinderConnected -> "Disconnected (Service Offline)"
+            isPreV11 -> "Unsupported (Shizuku < v11)"
+            isPermissionGranted -> "Authorized & Connected"
+            else -> "Binder Connected • Authorization Required"
         }
 }
 
@@ -59,7 +67,7 @@ class ShizukuManager(context: Context) {
     }
 
     private val binderDeadListener = Shizuku.OnBinderDeadListener {
-        refreshStatus()
+        refreshStatus("Shizuku service disconnected.")
     }
 
     private val permissionResultListener =
@@ -95,7 +103,7 @@ class ShizukuManager(context: Context) {
         autoRefreshJob = scope.launch {
             while (isActive) {
                 refreshStatus()
-                val intervalMs = if (isBatteryFriendly()) 8_000L else 2_500L
+                val intervalMs = if (isBatteryFriendly()) 6_000L else 2_000L
                 delay(intervalMs)
             }
         }
@@ -103,11 +111,13 @@ class ShizukuManager(context: Context) {
 
     fun refreshStatus(customMessage: String? = null) {
         val installed = isPackageInstalled(SHIZUKU_MANAGER_PACKAGE)
-        val binderOnline = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
+        val binder = runCatching { Shizuku.getBinder() }.getOrNull()
+        val binderAlive = binder?.isBinderAlive == true &&
+            runCatching { Shizuku.pingBinder() }.getOrDefault(false)
 
-        if (!binderOnline) {
+        if (!binderAlive) {
             _status.value = ShizukuStatus(
-                isServiceOnline = false,
+                isBinderConnected = false,
                 isPermissionGranted = false,
                 shouldShowRationale = false,
                 apiVersion = null,
@@ -116,7 +126,7 @@ class ShizukuManager(context: Context) {
                 isShizukuAppInstalled = installed,
                 lastCheckedMillis = System.currentTimeMillis(),
                 statusMessage = customMessage ?: if (installed) {
-                    "Shizuku app detected, but service is not running."
+                    "Shizuku app installed, but service binder is not active."
                 } else {
                     "Shizuku service not detected on device."
                 }
@@ -125,6 +135,25 @@ class ShizukuManager(context: Context) {
         }
 
         val isPreV11 = runCatching { Shizuku.isPreV11() }.getOrDefault(false)
+        val version = runCatching { Shizuku.getVersion() }.getOrNull()
+        val uid = runCatching { Shizuku.getUid() }.getOrNull()
+
+        // Verify the binder actually answered version/uid IPC before treating it as connected.
+        if (version == null) {
+            _status.value = ShizukuStatus(
+                isBinderConnected = false,
+                isPermissionGranted = false,
+                shouldShowRationale = false,
+                apiVersion = null,
+                uid = null,
+                isPreV11 = isPreV11,
+                isShizukuAppInstalled = installed,
+                lastCheckedMillis = System.currentTimeMillis(),
+                statusMessage = customMessage ?: "Shizuku binder ping failed to respond."
+            )
+            return
+        }
+
         val permissionGranted = runCatching {
             if (isPreV11) {
                 false
@@ -141,11 +170,8 @@ class ShizukuManager(context: Context) {
             }
         }.getOrDefault(false)
 
-        val version = runCatching { Shizuku.getVersion() }.getOrNull()
-        val uid = runCatching { Shizuku.getUid() }.getOrNull()
-
         _status.value = ShizukuStatus(
-            isServiceOnline = true,
+            isBinderConnected = true,
             isPermissionGranted = permissionGranted,
             shouldShowRationale = rationale,
             apiVersion = version,
@@ -153,23 +179,24 @@ class ShizukuManager(context: Context) {
             isPreV11 = isPreV11,
             isShizukuAppInstalled = installed,
             lastCheckedMillis = System.currentTimeMillis(),
-            statusMessage = customMessage ?: if (permissionGranted) {
-                "Shizuku binder active and authorized."
-            } else {
-                "Shizuku binder active. Authorization required."
+            statusMessage = customMessage ?: when {
+                isPreV11 -> "Shizuku service v$version is too old (v11+ required)."
+                permissionGranted -> "Shizuku service connected and authorized (v$version)."
+                else -> "Shizuku binder connected. Grant permission in FF Panel to bring status ONLINE."
             }
         )
     }
 
     fun requestPermission(): Boolean {
+        refreshStatus()
         val current = _status.value
-        if (!current.isServiceOnline || current.isPreV11) {
-            refreshStatus("Cannot request permission while Shizuku service is offline.")
+        if (!current.isBinderConnected || current.isPreV11) {
+            refreshStatus("Cannot request permission while Shizuku service binder is offline.")
             return false
         }
         return runCatching {
             if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
-                refreshStatus("Shizuku permission already granted.")
+                refreshStatus("Shizuku permission verified and active.")
                 true
             } else {
                 Shizuku.requestPermission(SHIZUKU_PERMISSION_REQUEST_CODE)

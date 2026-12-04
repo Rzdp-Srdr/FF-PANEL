@@ -181,7 +181,7 @@ fun Screen5Shizuku(
 
                         Spacer(modifier = Modifier.height(12.dp))
 
-                        if (shizukuStatus.isServiceOnline && !shizukuStatus.isPermissionGranted) {
+                        if (shizukuStatus.isBinderConnected && !shizukuStatus.isPermissionGranted) {
                             NeonPrimaryButton(
                                 text = "REQUEST SHIZUKU PERMISSION",
                                 onClick = {
@@ -204,12 +204,13 @@ fun Screen5Shizuku(
                             Button(
                                 onClick = {
                                     viewModel.refreshShizuku()
+                                    val updated = viewModel.shizukuStatus.value
                                     coroutineScope.launch {
                                         snackbarHostState.showSnackbar(
-                                            if (viewModel.shizukuStatus.value.isServiceOnline) {
-                                                "Shizuku binder reconnected."
-                                            } else {
-                                                "Shizuku service offline. Checked at $formattedTime."
+                                            when {
+                                                updated.isServiceOnline -> "Shizuku online & authorized."
+                                                updated.isBinderConnected -> "Binder connected. Tap Request Shizuku Permission."
+                                                else -> "Shizuku service offline. Checked at $formattedTime."
                                             }
                                         )
                                     }
@@ -255,7 +256,7 @@ fun Screen5Shizuku(
 
                         DiagnosticRow(
                             "Binder Status",
-                            if (shizukuStatus.isServiceOnline) "Connected (Ping OK)" else "Disconnected"
+                            if (shizukuStatus.isBinderConnected) "Connected (Ping OK)" else "Disconnected"
                         )
                         DiagnosticRow(
                             "Shizuku API Version",

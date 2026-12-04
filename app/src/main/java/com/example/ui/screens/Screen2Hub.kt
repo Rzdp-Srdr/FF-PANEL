@@ -2,19 +2,23 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -65,10 +69,14 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -86,8 +94,10 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.BuildConfig
 import com.example.R
+import com.example.data.FreeFireEdition
 import com.example.data.PanelSettingsState
 import com.example.shizuku.ShizukuStatus
+import com.example.ui.GameLaunchOutcome
 import com.example.ui.MainViewModel
 import com.example.ui.Screen2Phase
 import com.example.ui.components.FFPanelLogoBadge
@@ -114,6 +124,7 @@ fun Screen2Hub(
     displayNameInput: String,
     displayNameError: String?,
     hasOverlayPermission: Boolean,
+    hasUsageAccess: Boolean,
     permissionFeedback: String?,
     initStepIndex: Int,
     settingsState: PanelSettingsState,
@@ -273,10 +284,11 @@ fun Screen2Hub(
                             settingsState = settingsState,
                             shizukuStatus = shizukuStatus,
                             hasOverlayPermission = hasOverlayPermission,
-                            onStartOverlay = { launchOverlayWithOptionalNotificationPermission(expandImmediately = false) },
-                            onOpenOverlayExpanded = { launchOverlayWithOptionalNotificationPermission(expandImmediately = true) },
+                            hasUsageAccess = hasUsageAccess,
+                            onPreviewPanelNow = { launchOverlayWithOptionalNotificationPermission(expandImmediately = true) },
                             onStopOverlay = { viewModel.stopOverlay(context) },
                             onRequestOverlayPermission = { AppLauncherHelper.openOverlayPermissionSettings(context) },
+                            onRequestUsageAccess = { AppLauncherHelper.openUsageAccessSettings(context) },
                             onSignOut = { viewModel.signOut(context) },
                             onNavigateToOverview = onNavigateToOverview,
                             onNavigateToSettings = onNavigateToSettings,
@@ -863,10 +875,11 @@ private fun DashboardPhaseContent(
     settingsState: PanelSettingsState,
     shizukuStatus: ShizukuStatus,
     hasOverlayPermission: Boolean,
-    onStartOverlay: () -> Unit,
-    onOpenOverlayExpanded: () -> Unit,
+    hasUsageAccess: Boolean,
+    onPreviewPanelNow: () -> Unit,
     onStopOverlay: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
+    onRequestUsageAccess: () -> Unit,
     onSignOut: () -> Unit,
     onNavigateToOverview: () -> Unit,
     onNavigateToSettings: () -> Unit,
@@ -876,314 +889,351 @@ private fun DashboardPhaseContent(
     val context = LocalContext.current
     val panelColors = LocalPanelColors.current
 
-    val ffInstalled = remember(context) {
-        AppLauncherHelper.isPackageInstalled(context, AppLauncherHelper.PACKAGE_FREE_FIRE)
+    var showGameSheet by remember { mutableStateOf(false) }
+    var sheetEdition by remember(settingsState.gameSelection.selectedEdition) {
+        mutableStateOf(settingsState.gameSelection.selectedEdition)
     }
-    val ffMaxInstalled = remember(context) {
-        AppLauncherHelper.isPackageInstalled(context, AppLauncherHelper.PACKAGE_FREE_FIRE_MAX)
+    var sheetRememberChoice by remember(settingsState.gameSelection.rememberMyChoice) {
+        mutableStateOf(settingsState.gameSelection.rememberMyChoice)
+    }
+
+    val ffPackage = remember(context) {
+        AppLauncherHelper.resolveEditionPackage(context, FreeFireEdition.FREE_FIRE)
+    }
+    val ffMaxPackage = remember(context) {
+        AppLauncherHelper.resolveEditionPackage(context, FreeFireEdition.FREE_FIRE_MAX)
     }
     val ffIndiaPackage = remember(context) {
-        AppLauncherHelper.resolveInstalledPackage(
-            context,
-            AppLauncherHelper.PACKAGE_FREE_FIRE_INDIA,
-            AppLauncherHelper.PACKAGE_FREE_FIRE_INDIA_ALT
+        AppLauncherHelper.resolveEditionPackage(context, FreeFireEdition.FREE_FIRE_INDIA)
+    }
+
+    val gameChoices = remember(ffPackage, ffMaxPackage, ffIndiaPackage) {
+        listOf(
+            GameChoiceItem(
+                edition = FreeFireEdition.FREE_FIRE,
+                isInstalled = ffPackage != null,
+                installedIcon = ffPackage?.let { AppLauncherHelper.loadInstalledAppIcon(context, it) },
+                fallbackRes = R.drawable.img_game_ff
+            ),
+            GameChoiceItem(
+                edition = FreeFireEdition.FREE_FIRE_MAX,
+                isInstalled = ffMaxPackage != null,
+                installedIcon = ffMaxPackage?.let { AppLauncherHelper.loadInstalledAppIcon(context, it) },
+                fallbackRes = R.drawable.img_game_ffmax
+            ),
+            GameChoiceItem(
+                edition = FreeFireEdition.FREE_FIRE_INDIA,
+                isInstalled = ffIndiaPackage != null,
+                installedIcon = ffIndiaPackage?.let { AppLauncherHelper.loadInstalledAppIcon(context, it) },
+                fallbackRes = R.drawable.img_game_ffindia
+            )
         )
     }
-    val ffIndiaInstalled = ffIndiaPackage != null
 
-    val ffIcon = remember(ffInstalled) {
-        if (ffInstalled) {
-            AppLauncherHelper.loadInstalledAppIcon(context, AppLauncherHelper.PACKAGE_FREE_FIRE)
-        } else null
-    }
-    val ffMaxIcon = remember(ffMaxInstalled) {
-        if (ffMaxInstalled) {
-            AppLauncherHelper.loadInstalledAppIcon(context, AppLauncherHelper.PACKAGE_FREE_FIRE_MAX)
-        } else null
-    }
-    val ffIndiaIcon = remember(ffIndiaPackage) {
-        if (ffIndiaPackage != null) {
-            AppLauncherHelper.loadInstalledAppIcon(context, ffIndiaPackage)
-        } else null
+    fun executeGameLaunch(edition: FreeFireEdition, rememberChoice: Boolean) {
+        when (val outcome = viewModel.launchSelectedGameAndArmPanel(context, edition, rememberChoice)) {
+            is GameLaunchOutcome.Launched -> {
+                showGameSheet = false
+                onShowMessage(outcome.message)
+            }
+            is GameLaunchOutcome.Error -> {
+                onShowMessage(outcome.message)
+            }
+            GameLaunchOutcome.NeedsOverlayPermission -> {
+                showGameSheet = false
+                onShowMessage("Enable Display Over Other Apps permission first.")
+                onRequestOverlayPermission()
+            }
+        }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
+    BackHandler(enabled = showGameSheet) {
+        showGameSheet = false
+    }
+
+    val backdropBlurModifier = if (showGameSheet && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        Modifier.blur(10.dp)
+    } else {
+        Modifier
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 980.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .fillMaxSize()
+                .then(backdropBlurModifier)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Top Header
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.large,
-                color = panelColors.cardBackground.copy(alpha = 0.96f),
-                border = BorderStroke(1.dp, panelColors.primaryAccent.copy(alpha = 0.4f))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 980.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                // Top Header
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    color = panelColors.cardBackground.copy(alpha = 0.96f),
+                    border = BorderStroke(1.dp, panelColors.primaryAccent.copy(alpha = 0.4f))
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        FFPanelLogoBadge(size = 44.dp)
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = "FF PANEL",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = TextPrimary
-                            )
-                            Text(
-                                text = "v${BuildConfig.VERSION_NAME}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = panelColors.secondaryAccent
-                            )
-                        }
-                    }
-
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        ShizukuStatusIndicator(
-                            isOnline = shizukuStatus.isServiceOnline,
-                            animationsEnabled = settingsState.animationsEnabled,
-                            batteryFriendly = settingsState.batteryFriendlyMode,
-                            large = false,
-                            onClick = onNavigateToShizuku,
-                            modifier = Modifier.testTag("dashboard_shizuku_status")
-                        )
-
-                        IconButton(
-                            onClick = onNavigateToOverview,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(panelColors.cardElevated)
-                                .testTag("dashboard_overview_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Info,
-                                contentDescription = "What We Provide",
-                                tint = TextPrimary
-                            )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            FFPanelLogoBadge(size = 44.dp)
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = "FF PANEL",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = "v${BuildConfig.VERSION_NAME}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = panelColors.secondaryAccent
+                                )
+                            }
                         }
 
-                        IconButton(
-                            onClick = onNavigateToSettings,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(panelColors.cardElevated)
-                                .testTag("dashboard_settings_button")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Settings,
-                                contentDescription = "Open Settings",
-                                tint = TextPrimary
+                            ShizukuStatusIndicator(
+                                isOnline = shizukuStatus.isServiceOnline,
+                                animationsEnabled = settingsState.animationsEnabled,
+                                batteryFriendly = settingsState.batteryFriendlyMode,
+                                large = false,
+                                onClick = onNavigateToShizuku,
+                                modifier = Modifier.testTag("dashboard_shizuku_status")
                             )
+
+                            IconButton(
+                                onClick = onNavigateToOverview,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(panelColors.cardElevated)
+                                    .testTag("dashboard_overview_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Info,
+                                    contentDescription = "What We Provide",
+                                    tint = TextPrimary
+                                )
+                            }
+
+                            IconButton(
+                                onClick = onNavigateToSettings,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(panelColors.cardElevated)
+                                    .testTag("dashboard_settings_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Settings,
+                                    contentDescription = "Open Settings",
+                                    tint = TextPrimary
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            // Clean Main APK Cards ONLY (No Gaming Profiles, No Overlay Visual Configs)
-            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                val isWide = maxWidth >= 680.dp
-                if (isWide) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                // Prominent Central Launch Card (no permanent 3-game buttons on dashboard)
+                StartPanelAndGameHeroCard(
+                    settingsState = settingsState,
+                    hasOverlayPermission = hasOverlayPermission,
+                    hasUsageAccess = hasUsageAccess,
+                    onStartPanelAndGame = {
+                        val saved = settingsState.gameSelection
+                        if (saved.rememberMyChoice && saved.selectedEdition != null) {
+                            executeGameLaunch(saved.selectedEdition, true)
+                        } else {
+                            sheetEdition = saved.selectedEdition
+                            sheetRememberChoice = saved.rememberMyChoice
+                            showGameSheet = true
+                        }
+                    },
+                    onChangeSavedGame = {
+                        sheetEdition = settingsState.gameSelection.selectedEdition
+                        sheetRememberChoice = settingsState.gameSelection.rememberMyChoice
+                        showGameSheet = true
+                    },
+                    onStopPanel = onStopOverlay,
+                    onRequestOverlayPermission = onRequestOverlayPermission
+                )
+
+                // Responsive Profile, Lifecycle Detection & Streamer Cards
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val isWide = maxWidth >= 680.dp
+                    if (isWide) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                UserProfileDashboardCard(
+                                    userSession = settingsState.userSession,
+                                    onUpdateDisplayName = viewModel::updateDisplayNameFromProfile,
+                                    onSignOut = onSignOut
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                GameLifecycleStatusCard(
+                                    settingsState = settingsState,
+                                    hasUsageAccess = hasUsageAccess,
+                                    shizukuOnline = shizukuStatus.isServiceOnline,
+                                    onRequestUsageAccess = onRequestUsageAccess,
+                                    onPreviewPanelNow = onPreviewPanelNow
+                                )
+                                StreamerModeDashboardCard(
+                                    streamerMode = settingsState.streamerMode,
+                                    onToggleStreamerMode = viewModel::setStreamerMode
+                                )
+                            }
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            GameLifecycleStatusCard(
+                                settingsState = settingsState,
+                                hasUsageAccess = hasUsageAccess,
+                                shizukuOnline = shizukuStatus.isServiceOnline,
+                                onRequestUsageAccess = onRequestUsageAccess,
+                                onPreviewPanelNow = onPreviewPanelNow
+                            )
                             UserProfileDashboardCard(
                                 userSession = settingsState.userSession,
                                 onUpdateDisplayName = viewModel::updateDisplayNameFromProfile,
                                 onSignOut = onSignOut
                             )
-                            FloatingPanelDashboardCard(
-                                settingsState = settingsState,
-                                hasOverlayPermission = hasOverlayPermission,
-                                onStartOverlay = onStartOverlay,
-                                onStopOverlay = onStopOverlay,
-                                onOpenOverlayExpanded = onOpenOverlayExpanded,
-                                onRequestOverlayPermission = onRequestOverlayPermission
-                            )
-                        }
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
                             StreamerModeDashboardCard(
                                 streamerMode = settingsState.streamerMode,
                                 onToggleStreamerMode = viewModel::setStreamerMode
                             )
                         }
                     }
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        UserProfileDashboardCard(
-                            userSession = settingsState.userSession,
-                            onUpdateDisplayName = viewModel::updateDisplayNameFromProfile,
-                            onSignOut = onSignOut
-                        )
-                        FloatingPanelDashboardCard(
-                            settingsState = settingsState,
-                            hasOverlayPermission = hasOverlayPermission,
-                            onStartOverlay = onStartOverlay,
-                            onStopOverlay = onStopOverlay,
-                            onOpenOverlayExpanded = onOpenOverlayExpanded,
-                            onRequestOverlayPermission = onRequestOverlayPermission
-                        )
-                        StreamerModeDashboardCard(
-                            streamerMode = settingsState.streamerMode,
-                            onToggleStreamerMode = viewModel::setStreamerMode
-                        )
-                    }
                 }
-            }
 
-            // OPEN FREE FIRE (Free Fire, Free Fire MAX, Free Fire India)
-            PanelSurfaceCard {
-                Text(
-                    text = "OPEN FREE FIRE",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = TextPrimary
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Launch installed Free Fire titles directly using Android launch intents.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-
-                GameLaunchCard(
-                    title = "FREE FIRE",
-                    packageName = AppLauncherHelper.PACKAGE_FREE_FIRE,
-                    isInstalled = ffInstalled,
-                    installedIcon = ffIcon,
-                    fallbackDrawableRes = R.drawable.img_game_ff,
-                    onLaunchClick = {
-                        AppLauncherHelper.launchInstalledPackage(
-                            context = context,
-                            packageName = AppLauncherHelper.PACKAGE_FREE_FIRE,
-                            displayName = "Free Fire"
-                        ).onFailure { err ->
-                            onShowMessage(err.message ?: "Free Fire is not installed.")
-                        }
-                    }
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                GameLaunchCard(
-                    title = "FREE FIRE MAX",
-                    packageName = AppLauncherHelper.PACKAGE_FREE_FIRE_MAX,
-                    isInstalled = ffMaxInstalled,
-                    installedIcon = ffMaxIcon,
-                    fallbackDrawableRes = R.drawable.img_game_ffmax,
-                    onLaunchClick = {
-                        AppLauncherHelper.launchInstalledPackage(
-                            context = context,
-                            packageName = AppLauncherHelper.PACKAGE_FREE_FIRE_MAX,
-                            displayName = "Free Fire MAX"
-                        ).onFailure { err ->
-                            onShowMessage(err.message ?: "Free Fire MAX is not installed.")
-                        }
-                    }
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                GameLaunchCard(
-                    title = "FREE FIRE INDIA",
-                    packageName = ffIndiaPackage ?: AppLauncherHelper.PACKAGE_FREE_FIRE_INDIA,
-                    isInstalled = ffIndiaInstalled,
-                    installedIcon = ffIndiaIcon,
-                    fallbackDrawableRes = R.drawable.img_game_ffindia,
-                    onLaunchClick = {
-                        val targetPkg = ffIndiaPackage ?: AppLauncherHelper.PACKAGE_FREE_FIRE_INDIA
-                        AppLauncherHelper.launchInstalledPackage(
-                            context = context,
-                            packageName = targetPkg,
-                            displayName = "Free Fire India"
-                        ).onFailure { err ->
-                            onShowMessage(err.message ?: "Free Fire India is not installed.")
-                        }
-                    }
-                )
-            }
-
-            // DEVELOPER INFORMATION
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.large,
-                color = panelColors.cardBackground.copy(alpha = 0.85f),
-                border = BorderStroke(1.dp, panelColors.borderSubtle)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 18.dp, horizontal = 16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                // DEVELOPER INFORMATION
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    color = panelColors.cardBackground.copy(alpha = 0.85f),
+                    border = BorderStroke(1.dp, panelColors.borderSubtle)
                 ) {
-                    Text(
-                        text = "CREATED BY RX HACKERS",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = TextPrimary
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                    Column(
                         modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable {
-                                val opened = AppLauncherHelper.openUrl(
-                                    context,
-                                    AppLauncherHelper.INSTAGRAM_URL
-                                )
-                                if (!opened) {
-                                    onShowMessage("No browser found to open Instagram.")
-                                }
-                            }
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                            .testTag("developer_instagram_link")
+                            .fillMaxWidth()
+                            .padding(vertical = 18.dp, horizontal = 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = "INSTAGRAM: ",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = TextSecondary
+                            text = "CREATED BY RX HACKERS",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = TextPrimary
                         )
-                        Text(
-                            text = "@onlybout.raj",
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                                textDecoration = TextDecoration.Underline
-                            ),
-                            color = panelColors.primaryAccent
-                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    val opened = AppLauncherHelper.openUrl(
+                                        context,
+                                        AppLauncherHelper.INSTAGRAM_URL
+                                    )
+                                    if (!opened) {
+                                        onShowMessage("No browser found to open Instagram.")
+                                    }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                                .testTag("developer_instagram_link")
+                        ) {
+                            Text(
+                                text = "INSTAGRAM: ",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextSecondary
+                            )
+                            Text(
+                                text = "@onlybout.raj",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    textDecoration = TextDecoration.Underline
+                                ),
+                                color = panelColors.primaryAccent
+                            )
+                        }
                     }
                 }
-            }
 
-            Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+        }
+
+        // Scrim + Smooth Bottom-to-Top Game Selection Popup
+        AnimatedVisibility(
+            visible = showGameSheet,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.58f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        showGameSheet = false
+                    }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showGameSheet,
+            enter = slideInVertically(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioLowBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                ),
+                initialOffsetY = { fullHeight -> fullHeight }
+            ) + fadeIn(),
+            exit = slideOutVertically(
+                targetOffsetY = { fullHeight -> fullHeight }
+            ) + fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
+            GameSelectionBottomSheetContent(
+                games = gameChoices,
+                selectedEdition = sheetEdition,
+                rememberMyChoice = sheetRememberChoice,
+                onSelectEdition = { edition -> sheetEdition = edition },
+                onRememberChanged = { checked -> sheetRememberChoice = checked },
+                onDismiss = { showGameSheet = false },
+                onConfirmLaunch = {
+                    val target = sheetEdition ?: return@GameSelectionBottomSheetContent
+                    executeGameLaunch(target, sheetRememberChoice)
+                }
+            )
         }
     }
 }

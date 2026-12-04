@@ -42,6 +42,7 @@ fun FFPanelNavHost(
     val displayNameInput by viewModel.displayNameInput.collectAsStateWithLifecycle()
     val displayNameError by viewModel.displayNameError.collectAsStateWithLifecycle()
     val hasOverlayPermission by viewModel.hasOverlayPermission.collectAsStateWithLifecycle()
+    val hasUsageAccess by viewModel.hasUsageAccess.collectAsStateWithLifecycle()
     val permissionFeedback by viewModel.permissionFeedback.collectAsStateWithLifecycle()
     val initStepIndex by viewModel.initStepIndex.collectAsStateWithLifecycle()
 
@@ -74,6 +75,7 @@ fun FFPanelNavHost(
                 displayNameInput = displayNameInput,
                 displayNameError = displayNameError,
                 hasOverlayPermission = hasOverlayPermission,
+                hasUsageAccess = hasUsageAccess,
                 permissionFeedback = permissionFeedback,
                 initStepIndex = initStepIndex,
                 settingsState = settingsState,
